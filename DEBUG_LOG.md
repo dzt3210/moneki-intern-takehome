@@ -274,10 +274,15 @@ a2bcdf7  fix(index): 缓存键纳入知识库内容指纹
 2c40be3  fix(tokenizer): 中文改二元组分词                       (检索 5/15 -> 15/15)
 ef32284  fix(health): kb_docs 数索引文档，不是目录文件数
 e489308  chore: 索引缓存不再进仓库；Makefile 兼容 Windows；加 VS Code 配置
+a5edf9d  docs: 补 README 跑起来的步骤与 DEBUG_LOG
+e5618ef  feat(web): 加一个单页面调试面板
 ```
 
 最终 `make test`：**28 passed**（原有 17 条冒烟 + 新增 11 条回归）。
 最终公开题库：**22.00 / 22.00（100%）**。
+
+> 前端面板（`feat(web)`）是契约之外的附加调试页，不影响四个被评测接口；
+> 加完之后重跑公开题库，仍是 22/22。
 
 ## 12. 没做的事
 
