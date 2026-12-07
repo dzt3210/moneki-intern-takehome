@@ -1,155 +1,142 @@
-# Moneki.ai 全栈开发实习生（AI 产品）：实操小任务
+# 经营看板 + 问答服务
 
-## 时间
+给运营用的问答服务：一条线查销售数据库（`data/pos.db`），一条线查公司知识库
+（`knowledge_base/`）。本次只做指标与检索两条链路，不接大模型、不做前端。
 
-任务分两轮。
+- 技术栈：Python 3.12 + `fastapi` / `uvicorn`，检索是纯标准库实现的 BM25
+- 系统「今天」固定为 `2026-09-01`（`starter/kbqa/config.py`）
+- 调试过程与根因分析见 [`DEBUG_LOG.md`](DEBUG_LOG.md)
+- 原始作业说明保留在 [`docs/ASSIGNMENT.md`](docs/ASSIGNMENT.md)
 
-- 第一轮 **48 小时**，从收到本作业包起算。
-- 第二轮 **24 小时**，从收到我们的反馈起算。
-
-两轮的截止时间都以我们发给你的消息里写明的时间（北京时间）为准。
-到点交，做到哪算哪；我们以截止前的最后一个提交为准。
-
-## 背景
-
-这份作业是一个模拟场景：一家有 5 家门店的连锁餐饮品牌，下文的“公司”都指它。
-公司的运营每天要查两类东西：数字是多少（查数据库），以及按规定该怎么办（查公司文档）。
-
-你接手的是前同事留下的一个 Python 服务。
-它能启动，自带的测试也是绿的，但运营的反馈是“该搜到的文档搜不到，数字也对不上”。
-你的任务是找出原因并修好它。
-
-系统的“今天”固定为 2026-09-01，所有“现在”“最近”都以这一天为准。
-
-## 范围
-
-只看四个接口，定义见 `docs/API_CONTRACT.md`：
-
-- `GET /api/health`
-- `GET /api/metrics/summary`
-- `GET /api/metrics/daily`
-- `POST /api/retrieve`
-
-这次不需要大模型，不需要任何 Key，也不需要做前端。
-服务里还有别的接口，不在这次范围内，不用管。
-
-## 你拿到了什么
-
-| 目录 | 内容 |
-|---|---|
-| `data/` | POS 导出的数据库 `pos.db`（SQLite），以及同内容的 `sales.csv`、`stores.csv`、`products.csv` |
-| `knowledge_base/` | 公司内部文档：口径手册、制度、通知、门店档案、店长周报、参考表，格式有 `.md`、`.txt`、`.html` |
-| `starter/` | 前同事留下的服务，附交接文档 |
-| `eval/` | 公开题库 `public_questions.jsonl` 和评测脚本 `run_eval.py` |
-| `docs/API_CONTRACT.md` | **必须遵守的 API 契约**，我们用同一个脚本评测所有人 |
-
-`sales` 表：
-
-| order_id | date | store_id | product_id | qty | amount | payment |
-|---|---|---|---|---|---|---|
-| 订单号 | 日期 | 门店外键 | 商品外键 | 数量 | 金额 | 支付方式 |
-
-`stores`：store_id / store_name / category / district。
-`products`：product_id / product_name / product_category / unit_price。
-
-数据按真实 POS 导出的样子生成，有重复、缺失、格式不一和脏外键。
-怎么清洗、营业额怎么算、退款算不算，公司有成文口径，就在知识库里。
-知识库也和真实情况一样：有过期的旧版本，有互相矛盾的说法，有估算的数字，不是每份文档都可信。
-
-## 开始之前：把服务和评测跑起来
-
-需要 Python 3.12，开两个终端。
-
-终端 A，从作业包根目录（也就是这份 README 所在的目录）开始：
+## 快速开始
 
 ```bash
 cd starter
-python3.12 -m venv .venv
-.venv/bin/pip install -r requirements.txt   # 装了 uv 的，也可以用 make setup 代替这两行
-make rebuild                                  # 从 ../data 和 ../knowledge_base 生成清洗表和检索索引
-make run                                      # 服务起在 http://localhost:8000
+
+# 1) 建虚拟环境、装依赖（二选一）
+uv venv --python 3.12 && uv pip install -r requirements.txt            # 有 uv
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt  # 没有 uv
+
+# 2) 重建清洗表与检索索引（必跑）
+make rebuild
+
+# 3) 起服务
+make run
 ```
 
-终端 B，在作业包根目录：
+服务默认在 <http://localhost:8000>，健康检查 <http://localhost:8000/api/health>，
+接口文档 <http://localhost:8000/docs>。
+
+> **Windows**：虚拟环境里的解释器是 `.venv\Scripts\python.exe`，
+> `Makefile` 已改成自动探测两种路径，`make` 直接可用。
+> 没有 `make` 的机器，等价命令是：
+>
+> ```bash
+> .venv/Scripts/python.exe -m kbqa.rebuild
+> .venv/Scripts/python.exe -m uvicorn kbqa.server:app --host 127.0.0.1 --port 8000
+> ```
+
+## 重建命令（契约 §5）
+
+评审会替换 `data/` 与 `knowledge_base/` 两个目录后重新跑这一条：
 
 ```bash
-python3 eval/run_eval.py --base-url http://localhost:8000 --questions eval/public_questions.jsonl
+make rebuild
 ```
 
-第一次跑分很低是正常的。
-评测脚本只依赖 Python 标准库，更多用法见 `eval/README.md`。
+等价的直接调用：
 
-## 第一轮：找出原因并修好
+```bash
+cd starter && .venv/bin/python -m kbqa.rebuild
+```
 
-1. 先跑一遍公开评测，记下初始得分。
-2. 找出它答错的根因并修好。
-   问题不止一处，而且会互相遮挡：修掉一处之后分数可能纹丝不动，因为下一处还坏着。
-3. 写 `DEBUG_LOG.md`，每个问题一条，格式如下：
+换一套数据或知识库，不改任何代码：
 
-   | 项 | 写什么 |
-   |---|---|
-   | 现象 | 你是怎么注意到的（哪道题、哪个输出、哪条日志） |
-   | 假设 | 你当时的猜测，包括猜错后排除掉的 |
-   | 验证 | 你做了什么实验来证实或排除，贴关键输出 |
-   | 根因 | 具体到文件和行 |
-   | 修复 | 对应的 commit |
-   | 回归测试 | 测试名，以及它在修复前确实是红的证据 |
+```bash
+make rebuild DATA_DIR=/path/to/data KB_DIR=/path/to/knowledge_base
+# 或者用环境变量
+DATA_DIR=/path/to/data KB_DIR=/path/to/kb make rebuild
+```
 
-4. 在 `DEBUG_LOG.md` 末尾加一节“AI 用法”：用了哪些工具；AI 给过你哪些错误的诊断或错误的修复，你是怎么发现的。
-   没用 AI 的，写明没用即可。
+重建做两件事：
 
-你可以在 starter 上直接改，也可以用别的技术栈重写。
-即使重写，对 starter 里这些问题的根因分析仍然要交。
+1. 读 `DATA_DIR/pos.db`，按 `KB-001` 的口径清洗，写 `starter/var/clean.db`
+2. 扫 `KB_DIR` 下所有带 `KB-` 编号的 `.md/.txt/.html`，切块建 BM25 索引，
+   写 `starter/.cache/index.json`
 
-## 第二轮：根据反馈改进
+索引缓存键由「三个版本号 + 知识库全部文件内容」的 sha256 组成，
+知识库增删改任何一个字节都会让缓存失效，因此重建命令总能反映最新内容。
 
-第一轮截止后，我们会把你的服务接到另一份数据和知识库上（结构相同，数字不同，文档有增有改），用另一套题跑一遍。
-然后把评测报告、那份数据、那份知识库和那套题一起发给你。
+## 跑评测
 
-收到后你有 24 小时：
+```bash
+# 终端 A：起服务
+cd starter && make run
 
-1. 根据报告继续改进。
-2. 写 `LEARNING.md`，一页以内，回答三个问题：
-   - 做这个任务之前你不会、现在会了的是什么，你是怎么学会的。
-   - 第一轮里你哪个判断是错的，后来是怎么发现的。
-   - 如果再给你一周，你会接着做什么，为什么。
+# 终端 B：作业包根目录
+python3 eval/run_eval.py --base-url http://localhost:8000 \
+  --questions eval/public_questions.jsonl --out report_final
+```
 
-这一页请用你自己的话写，写具体的事。
+公开题库当前结果：**22.00 / 22.00（100%）**。
 
-## 硬性要求
+跑测试：
 
-- **不要修改 `eval/`、`data/`、`knowledge_base/` 里的任何文件**。
-  评测时我们会把这三个目录换成自己的版本。
-- **不要把题目的答案、数字或文档内容写死在代码里**。
-  换了数据和知识库之后，执行你的重建命令，服务应当照常工作。
-- **按过程分次提交**。
-  只有一个提交的仓库不看。
-- 需求有模糊的地方，自己拍板，把假设和理由写进 `DEBUG_LOG.md` 或 README，然后继续往下做。
+```bash
+cd starter && make test
+```
 
-## 提交什么
+`tests/test_api.py` 是接口冒烟测试；`tests/test_regressions.py` 是本次修复的
+回归测试，每个用例钉住 `DEBUG_LOG.md` 里的一个根因。
 
-1. 代码托管在 GitHub，完成后把仓库链接发给我们。
-   默认 public；如果你希望 private，先告诉我们。
-2. 仓库根目录的 `README.md`：跑起来的步骤，包含重建命令。
-3. 仓库根目录的 `DEBUG_LOG.md`（第一轮）。
-4. 仓库根目录的 `LEARNING.md`（第二轮）。
+## VS Code
 
-## 我们怎么看
+仓库里带好了 `.vscode/`，打开**作业包根目录**（不是 `starter`）即可：
 
-- 我们按你的 README 在干净环境里把服务跑起来，用评测脚本打分。
-  分数只是门槛，不是排名。
-- 我们更看重三件事：你怎么定位问题，你怎么确认修好了，你从反馈里学到了什么。
-- 题目之外你觉得该做的事，做了就写进 README，我们会看。
-- 可以使用任何 AI 编程工具，这也是我们团队日常的开发方式。
-  用 AI 不减分；说不清哪些是自己的判断才减分。
+| 操作 | 作用 |
+|---|---|
+| F5 → ① 重建数据与索引 | 等价于 `make rebuild` |
+| F5 → ② 启动服务 :8000 | 等价于 `make run` |
+| F5 → ③ 跑测试 | 等价于 `make test` |
+| Ctrl+Shift+B | 只跑重建 |
 
-## 线上面试
+第一次打开记得选解释器 `starter/.venv/Scripts/python.exe`
+（`Ctrl+Shift+P` → `Python: Select Interpreter`）。
 
-两轮都完成后，我们会邀请一部分同学参加 30 分钟的线上面试，屏幕共享，用你自己的作品。
-不考八股。
-内容是讲你自己的调试过程、现场学一样新东西并用上、现场定位一个小问题。
-现场同样可以用 AI 工具。
+## 目录
 
-## 最后
+| 路径 | 内容 |
+|---|---|
+| `data/` | POS 导出的 `pos.db` 及同名 csv（**不改**） |
+| `knowledge_base/` | 公司文档，35 份（**不改**） |
+| `eval/` | 公开题库与评测脚本（**不改**） |
+| `docs/API_CONTRACT.md` | 必须遵守的 API 契约 |
+| `starter/kbqa/` | 服务实现 |
+| `starter/tests/` | 冒烟测试 + 回归测试 |
 
-不要默认任何人说的都是对的，包括前同事的交接文档。
+实现上值得单独说明的几个文件：
+
+| 文件 | 职责 |
+|---|---|
+| `kbqa/cleaning.py` | 按 KB-001 §2/§3 规范化与剔除，产出 `var/clean.db` 与清洗台账 |
+| `kbqa/tools.py` | 指标查询，全部走清洗表，口径见 KB-001 §4 |
+| `kbqa/loader.py` | 读知识库，识别 doc_id / 标题 / 生效日期 / 适用门店，支持 md、txt、html |
+| `kbqa/chunker.py` | 按标题与表格切块 |
+| `kbqa/tokenizer.py` | 英文按词、中文按二元组分词 |
+| `kbqa/index.py` | BM25 索引 + 内容指纹缓存 |
+| `kbqa/retriever.py` | 打分、元数据过滤（过期版本、门店范围）、取 top-k |
+
+## 接口
+
+本次评测范围（契约定义）：
+
+| 方法 | 路径 |
+|---|---|
+| GET | `/api/health` |
+| GET | `/api/metrics/summary` |
+| GET | `/api/metrics/daily` |
+| POST | `/api/retrieve` |
+
+服务里另有 `/api/chat`、`/api/trace/{trace_id}`、`/api/data_quality`，
+不在本次评测范围内。配了 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`
+就走模型，不配也能启动，`/api/chat` 走本地模板回答，不会 500。
