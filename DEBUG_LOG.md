@@ -55,7 +55,7 @@ make run
 `make test` 是绿的（17 passed）——这一点很重要：**测试全绿并不能说明服务是对的**。
 `tests/test_api.py` 只断言「200 + 字段存在」，`tests/conftest.py` 还把
 `Retriever.search` 整个打桩成固定返回。所以我没有把「测试绿」当作任何结论，
-而是先补了一组会真的红掉的回归测试（commit `e165bd6`，8 failed / 3 passed）。
+而是先补了一组会真的红掉的回归测试（commit `fe1a510`，8 failed / 3 passed）。
 
 ### 怎么分线
 
@@ -80,7 +80,7 @@ make run
 | **假设** | ① 原始数据真的很脏，重复率就是这么高；② 去重判据写错了，把合法行当成重复。先按 ① 验：如果真脏，重复行的金额分布应该集中在某几个商品/门店上 |
 | **验证** | ① 被排除——429 行散布在所有门店和商品上，没有聚集性。② 成立：读 `cleaning.py` 发现 `key` 明明拼了七个字段，但下一行判重用的是 `order_id in seen`，`key` 根本没参与比较。再按 KB-001 §3.6 的七字段口径单独算一遍，重复只有 **100** 行，`17839 + 329 = 18168`，差额正好对上 |
 | **根因** | `starter/kbqa/cleaning.py:143`：`if order_id in seen:` 应为 `if key in seen:`；`seen.add(order_id)` 同理 |
-| **修复** | commit `8053b5a` `fix(cleaning): 去重按七字段而不是 order_id` |
+| **修复** | commit `c7802bc` `fix(cleaning): 去重按七字段而不是 order_id` |
 | **回归测试** | `test_multiline_order_is_not_a_duplicate`。修复前：`assert 1 == 2`，`len(kept)` 只有 1（同一订单第二个商品被删）；修复后 2 行都保留。护栏用例 `test_exact_duplicate_row_is_removed` 修复前后都绿，确认没有走到另一个极端 |
 
 KB-001 §3.6 原文：「一张订单点了两个不同商品时会出现两行明细……这是合法的多行订单，必须全部保留。」
@@ -95,7 +95,7 @@ KB-001 §3.6 原文：「一张订单点了两个不同商品时会出现两行�
 | **假设** | ① 退款行被排除了（净额偏小）；② 退款金额字段没实现（恒 0）；③ 订单数用了行数（`orders` 偏大）；④ 客单价分母错（`aov` 偏小） |
 | **验证** | 直接读 SQL：`WHERE ... AND is_refund = 0`（①成立）、第二列是常量 `0`（②成立）、`COUNT(*)`（③成立）。④ 是 ③ 的连带结果。另外注意到函数 docstring 写的是「客单价 = 营业额 ÷ **明细行数**」，而 KB-001 §4 写的是「÷ 有效订单数」——去翻 `KB-002`（v2）确认这是旧口径，v3 已经改了 |
 | **根因** | `starter/kbqa/tools.py:91-101`，三处错叠在同一个查询里 |
-| **修复** | commit `75bf937` `fix(metrics): 按 KB-001 v3 重写净营业额/退款/订单数/销量` |
+| **修复** | commit `680c2ae` `fix(metrics): 按 KB-001 v3 重写净营业额/退款/订单数/销量` |
 | **回归测试** | `test_metrics_follow_handbook_v3`。修复前 `assert 200.0 == 150.0`（退款 50 没被计入）；修复后 `150.0 / 50.0 / 2 / 3 / 75.0` 全中。护栏用例 `test_metrics_empty_range_returns_zero_and_null` 修复前后都绿 |
 
 改成一次条件聚合：
@@ -122,7 +122,7 @@ FROM sales_clean WHERE <区间与筛选条件>
 | **假设** | ① `chunker` 没生效，每篇只切出一块；② 切完之后又被去重了一次 |
 | **验证** | 调 `chunks_of('KB-001')` 只返回 1 条，但 `chunk_document()` 单独跑能切出 9 块 → 排除 ①。再读 `build_index`，发现 `list({chunk.doc_id: chunk for chunk in chunk_documents(documents)}.values())`——字典键是 `doc_id`，同文档的片段互相覆盖，只剩最后一块 |
 | **根因** | `starter/kbqa/index.py:161`，这行字典推导是纯多余的去重 |
-| **修复** | commit `95c8457` `fix(index): 切块不再按 doc_id 去重` |
+| **修复** | commit `0dc1671` `fix(index): 切块不再按 doc_id 去重` |
 | **回归测试** | `test_chunks_are_not_collapsed_to_one_per_doc`。修复前 `assert 1 > 1`，且失败信息里能看到只剩 `chunk_id='KB-001#9'`（正是最后一块，印证覆盖方向）；修复后 4 块全在 |
 
 真实知识库：25 片段 → **171** 片段（此时 loader 还没修，只索引了 md）。
@@ -137,7 +137,7 @@ FROM sales_clean WHERE <区间与筛选条件>
 | **假设** | ① 这三份文档内容本身有问题；② 加载器按后缀过滤掉了 |
 | **验证** | ② 成立：`loader.py:13` 是 `SUPPORTED_SUFFIXES = {".md", ".markdown"}`。而且 `load_knowledge_base` 对不支持的后缀是 `continue` 静默跳过，**连告警都不打**，所以 `kb_warnings` 里看不到任何线索 |
 | **根因** | `starter/kbqa/loader.py:13` |
-| **修复** | commit `cc41b80` `fix(loader): 索引 .txt 与 .html 文档` |
+| **修复** | commit `1d6b935` `fix(loader): 索引 .txt 与 .html 文档` |
 | **回归测试** | `test_txt_and_html_documents_are_loaded`。修复前 `assert set() == {'KB-061','KB-062'}`（一份都没加载）；修复后两份都在，且没有 `KB-` 编号的 `README.md` 仍被正确跳过 |
 
 值得注意的是：`load_document()` 里**早就写好了** txt 的 GB18030 兜底和 html 的
@@ -156,7 +156,7 @@ FROM sales_clean WHERE <区间与筛选条件>
 | **假设** | ① `rebuild.py` 没调 `build_index`；② `load_index` 命中了缓存，压根没重建 |
 | **验证** | ② 成立：`content_key()` 只哈希 `INDEX_VERSION / CHUNKER_VERSION / TOKENIZER_VERSION` 三个常量，与知识库内容毫无关系。仓库里提交的那份 `.cache/index.json` 的 key 永远匹配，所以 `load_index` 永远走缓存分支 |
 | **根因** | `starter/kbqa/index.py:23-27`。直接违反契约 §5「索引必须能感知知识库的变化」 |
-| **修复** | commit `c6b74d5` `fix(index): 缓存键纳入知识库内容指纹` |
+| **修复** | commit `a2bcdf7` `fix(index): 缓存键纳入知识库内容指纹` |
 | **回归测试** | `test_cache_key_tracks_kb_content` 和 `test_cache_key_tracks_added_document`。修复前两条都是 `assert '8651fac3…' != '8651fac3…'`（改了内容键不变）；修复后键随内容变化 |
 
 把每个文件的相对路径 + 内容字节一起喂进 sha256。验证方式：
@@ -180,7 +180,7 @@ FROM sales_clean WHERE <区间与筛选条件>
 | **假设** | ① BM25 打分公式写错；② 查询词在索引里一个都找不到，所有 IDF 贡献为 0 |
 | **验证** | ② 成立。`tokenizer.py` 只有一行 `return normalise(text).split()`。中文句子没有空格，`"外卖订单多久内可以申请退款"` 被切成**一个** token；索引侧同样是整段整段的长串。两边永远不可能相等 → 所有词 `doc_freq=0` → `idf=0` → `score_terms` 返回空 → 排序退化成「凑满 top_k」的补位顺序 |
 | **根因** | `starter/kbqa/tokenizer.py:19-22` |
-| **修复** | commit `286e34b` `fix(tokenizer): 中文改二元组分词，检索分数不再全为 0` |
+| **修复** | commit `2c40be3` `fix(tokenizer): 中文改二元组分词，检索分数不再全为 0` |
 | **回归测试** | `test_chinese_query_is_split_into_reusable_terms`。修复前 `assert 1 > 1`，`len(['净营业额怎么算']) == 1`；修复后切出 `净营/营业/业额/额怎/怎么/么算`。护栏用例 `test_english_words_stay_whole` 确保英文没被拆成字符二元组 |
 
 做法：英文/数字按词切，中文按二元组（bigram）切，不引第三方分词依赖。
@@ -204,7 +204,7 @@ FROM sales_clean WHERE <区间与筛选条件>
 | **假设** | ① 多索引了一份文档；② 计数口径是「目录里的文件数」而不是「索引里的文档数」 |
 | **验证** | ② 成立：`service.py:70` 用 `rglob("*")` 数所有文件，把 `knowledge_base/README.md` 也算进去了。而 loader 一直有「跳过没有 KB 编号的文件」的告警——两套口径在打架 |
 | **根因** | `starter/kbqa/service.py:70` |
-| **修复** | commit `6b31bea` `fix(health): kb_docs 数索引文档，不是目录文件数` |
+| **修复** | commit `ef32284` `fix(health): kb_docs 数索引文档，不是目录文件数` |
 | **回归测试** | `test_health_counts_indexed_documents_not_files`。修复前 `assert 3 == 2`（把 README.md 也数了）；修复后 2 |
 
 契约 §1：「`kb_docs`：实际进入索引的文档数，不是目录里的文件数。」
@@ -264,16 +264,16 @@ FROM sales_clean WHERE <区间与筛选条件>
 ## 11. 提交记录
 
 ```
-1cb5c38  chore: 前同事交接的初始版本（原样提交，未做任何改动）
-e165bd6  test: 补 8 条回归测试，先让它们在现有代码上红掉        (8 failed / 3 passed)
-8053b5a  fix(cleaning): 去重按七字段而不是 order_id            (17839 -> 18168)
-75bf937  fix(metrics): 按 KB-001 v3 重写净营业额/退款/订单数/销量
-95c8457  fix(index): 切块不再按 doc_id 去重                    (25 -> 171 片段)
-cc41b80  fix(loader): 索引 .txt 与 .html 文档                  (32 -> 35 篇)
-c6b74d5  fix(index): 缓存键纳入知识库内容指纹
-286e34b  fix(tokenizer): 中文改二元组分词                       (检索 5/15 -> 15/15)
-6b31bea  fix(health): kb_docs 数索引文档，不是目录文件数
-873b271  chore: 索引缓存不再进仓库；Makefile 兼容 Windows；加 VS Code 配置
+971e72c  chore: 前同事交接的初始版本（原样提交，未做任何改动）
+fe1a510  test: 补 8 条回归测试，先让它们在现有代码上红掉        (8 failed / 3 passed)
+c7802bc  fix(cleaning): 去重按七字段而不是 order_id            (17839 -> 18168)
+680c2ae  fix(metrics): 按 KB-001 v3 重写净营业额/退款/订单数/销量
+0dc1671  fix(index): 切块不再按 doc_id 去重                    (25 -> 171 片段)
+1d6b935  fix(loader): 索引 .txt 与 .html 文档                  (32 -> 35 篇)
+a2bcdf7  fix(index): 缓存键纳入知识库内容指纹
+2c40be3  fix(tokenizer): 中文改二元组分词                       (检索 5/15 -> 15/15)
+ef32284  fix(health): kb_docs 数索引文档，不是目录文件数
+e489308  chore: 索引缓存不再进仓库；Makefile 兼容 Windows；加 VS Code 配置
 ```
 
 最终 `make test`：**28 passed**（原有 17 条冒烟 + 新增 11 条回归）。
