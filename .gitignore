@@ -1,0 +1,12 @@
+# 评测产物
+report_final/
+report_*/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 编辑器
+.DS_Store
+Thumbs.db

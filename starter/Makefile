@@ -1,7 +1,7 @@
 # 经营看板 + 问答服务
 # 换数据或知识库：make rebuild DATA_DIR=/path/data KB_DIR=/path/kb
 
-PY ?= .venv/bin/python
+PY ?= $(shell test -x .venv/bin/python && echo .venv/bin/python || echo .venv/Scripts/python.exe)
 PORT ?= 8000
 export DATA_DIR KB_DIR VAR_DIR LLM_BASE_URL LLM_API_KEY LLM_MODEL
 

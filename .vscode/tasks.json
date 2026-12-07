@@ -1,0 +1,39 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "rebuild",
+      "detail": "从 ../data 与 ../knowledge_base 重建清洗表和检索索引",
+      "type": "shell",
+      "command": "${workspaceFolder}/starter/.venv/Scripts/python.exe",
+      "args": ["-m", "kbqa.rebuild"],
+      "options": { "cwd": "${workspaceFolder}/starter" },
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "run-server",
+      "detail": "起服务，默认 http://127.0.0.1:8000",
+      "type": "shell",
+      "command": "${workspaceFolder}/starter/.venv/Scripts/python.exe",
+      "args": ["-m", "uvicorn", "kbqa.server:app", "--host", "127.0.0.1", "--port", "8000"],
+      "options": { "cwd": "${workspaceFolder}/starter" },
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "eval",
+      "detail": "跑公开评测，报告写到 report_final/",
+      "type": "shell",
+      "command": "${workspaceFolder}/starter/.venv/Scripts/python.exe",
+      "args": [
+        "eval/run_eval.py",
+        "--base-url", "http://127.0.0.1:8000",
+        "--questions", "eval/public_questions.jsonl",
+        "--out", "report_final"
+      ],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "① 重建数据与索引 (rebuild)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "kbqa.rebuild",
+      "cwd": "${workspaceFolder}/starter",
+      "console": "integratedTerminal",
+      "justMyCode": false
+    },
+    {
+      "name": "② 启动服务 :8000",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "uvicorn",
+      "args": ["kbqa.server:app", "--host", "127.0.0.1", "--port", "8000"],
+      "cwd": "${workspaceFolder}/starter",
+      "console": "integratedTerminal",
+      "justMyCode": false
+    },
+    {
+      "name": "③ 跑测试 (pytest)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": ["tests", "-q"],
+      "cwd": "${workspaceFolder}/starter",
+      "console": "integratedTerminal",
+      "justMyCode": false
+    }
+  ]
+}
