@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>经营看板 · 调试面板</title>
+<style>
+  :root{
+    --bg:#f5f6f8; --card:#fff; --line:#e5e7eb; --line-2:#eef0f3;
+    --text:#111827; --muted:#6b7280; --faint:#9ca3af;
+    --brand:#2563eb; --brand-soft:#eff4ff; --ok:#16a34a; --warn:#d97706;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--text);
+    font:14px/1.6 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1080px;margin:0 auto;padding:28px 20px 60px}
+
+  /* 顶栏 */
+  header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+  h1{font-size:20px;font-weight:650;margin:0;letter-spacing:-.01em}
+  .sub{color:var(--muted);font-size:13px}
+  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--faint);margin-right:6px;vertical-align:1px}
+  .dot.ok{background:var(--ok);box-shadow:0 0 0 3px rgba(22,163,74,.12)}
+  .dot.bad{background:#dc2626;box-shadow:0 0 0 3px rgba(220,38,38,.12)}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+  .chip{
+    background:var(--card);border:1px solid var(--line);border-radius:999px;
+    padding:3px 10px;font-size:12px;color:var(--muted);white-space:nowrap;
+  }
+  .chip b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+
+  /* 卡片 */
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin-bottom:16px}
+  .card h2{font-size:13px;font-weight:600;margin:0 0 14px;color:var(--muted);letter-spacing:.04em;text-transform:uppercase}
+
+  /* 查询条 */
+  .bar{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
+  .field{display:flex;flex-direction:column;gap:5px}
+  .field label{font-size:12px;color:var(--muted)}
+  input,select{
+    font:inherit;font-size:13px;padding:7px 10px;border:1px solid var(--line);
+    border-radius:8px;background:#fff;color:var(--text);outline:none;min-width:0;
+  }
+  input[type=date]{width:148px}
+  input:focus,select:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(37,99,235,.1)}
+  button{
+    font:inherit;font-size:13px;font-weight:550;padding:7px 16px;border-radius:8px;
+    border:1px solid var(--brand);background:var(--brand);color:#fff;cursor:pointer;
+    transition:filter .15s;
+  }
+  button:hover{filter:brightness(1.06)}
+  button:active{filter:brightness(.96)}
+  button.ghost{background:#fff;color:var(--text);border-color:var(--line)}
+  button:disabled{opacity:.55;cursor:default;filter:none}
+
+  /* 指标 */
+  .metrics{display:grid;grid-template-columns:repeat(5,1fr);gap:1px;background:var(--line-2);border-radius:10px;overflow:hidden}
+  .metric{background:var(--card);padding:16px 18px}
+  .metric .k{font-size:12px;color:var(--muted);margin-bottom:6px}
+  .metric .v{font-size:22px;font-weight:640;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  .metric .v.sm{font-size:20px}
+  .metric.lead .v{color:var(--brand)}
+
+  /* 图表 */
+  .chart{position:relative;height:180px;display:flex;align-items:flex-end;gap:3px;padding-top:8px;border-bottom:1px solid var(--line)}
+  .bar-col{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;position:relative;min-width:0}
+  .bar-col .bar{
+    width:100%;min-height:2px;border-radius:3px 3px 0 0;
+    background:linear-gradient(180deg,#60a5fa,#2563eb);transition:opacity .12s;
+  }
+  .bar-col.zero .bar{background:#e5e7eb}
+  .bar-col:hover .bar{opacity:.75}
+  .bar-col .tip{
+    position:absolute;bottom:calc(100% - 2px);left:50%;transform:translateX(-50%);
+    background:#111827;color:#fff;font-size:11px;padding:4px 7px;border-radius:5px;
+    white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .12s;z-index:5;
+  }
+  .bar-col:hover .tip{opacity:1}
+  .axis{display:flex;justify-content:space-between;color:var(--faint);font-size:11px;margin-top:6px}
+
+  /* 检索 */
+  .search-row{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
+  .search-row .grow{flex:1;min-width:240px}
+  .hit{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:10px;background:#fff}
+  .hit:last-child{margin-bottom:0}
+  .hit-top{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+  .badge{
+    font-size:11.5px;font-weight:600;color:var(--brand);background:var(--brand-soft);
+    border-radius:5px;padding:1px 7px;font-variant-numeric:tabular-nums;
+  }
+  .score{margin-left:auto;font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
+  .hit-text{
+    color:#374151;font-size:13px;line-height:1.65;white-space:pre-wrap;
+    display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;
+    cursor:pointer;
+  }
+  .hit-text.open{-webkit-line-clamp:unset;display:block}
+
+  /* 台账 */
+  .kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px 18px;font-size:13px}
+  .kv div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px dashed var(--line);padding-bottom:6px}
+  .kv div.wide{grid-column:1/-1}
+  .kv span{color:var(--muted);white-space:nowrap}
+  .kv b{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+  .empty{color:var(--faint);font-size:13px;padding:14px 0;text-align:center}
+  .err{color:#dc2626;font-size:13px;padding:10px 0}
+  .foot{color:var(--faint);font-size:12px;text-align:center;margin-top:24px;line-height:1.9}
+  .foot code{background:#eef0f3;border-radius:4px;padding:1px 5px;font-size:11.5px}
+
+  @media (max-width:820px){
+    .metrics{grid-template-columns:repeat(2,1fr)}
+    .metric.lead{grid-column:span 2}
+    .chips{margin-left:0}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>经营看板</h1>
+    <div class="sub"><span id="dot" class="dot"></span><span id="health">连接中…</span></div>
+    <div class="chips">
+      <div class="chip">今天 <b id="today">—</b></div>
+      <div class="chip">文档 <b id="kbDocs">—</b></div>
+      <div class="chip">片段 <b id="kbChunks">—</b></div>
+      <div class="chip">有效明细 <b id="salesRows">—</b></div>
+    </div>
+  </header>
+
+  <div class="card">
+    <h2>指标查询</h2>
+    <div class="bar">
+      <div class="field"><label>开始</label><input type="date" id="start"></div>
+      <div class="field"><label>结束</label><input type="date" id="end"></div>
+      <div class="field"><label>门店</label><select id="store"><option value="">全部</option></select></div>
+      <div class="field"><label>商品</label><select id="product"><option value="">全部</option></select></div>
+      <button id="go">查询</button>
+      <button id="last30" class="ghost">最近 30 天</button>
+    </div>
+    <div id="metrics" class="metrics" style="margin-top:18px">
+      <div class="metric lead"><div class="k">净营业额</div><div class="v">—</div></div>
+      <div class="metric"><div class="k">退款金额</div><div class="v">—</div></div>
+      <div class="metric"><div class="k">有效订单数</div><div class="v">—</div></div>
+      <div class="metric"><div class="k">客单价</div><div class="v">—</div></div>
+      <div class="metric"><div class="k">销量</div><div class="v">—</div></div>
+    </div>
+    <div id="metricsErr"></div>
+  </div>
+
+  <div class="card">
+    <h2>每日净营业额</h2>
+    <div id="chart" class="chart"></div>
+    <div class="axis"><span id="axisStart">—</span><span id="axisEnd">—</span></div>
+  </div>
+
+  <div class="card">
+    <h2>知识库检索</h2>
+    <div class="search-row">
+      <div class="field grow"><label>问题</label>
+        <input id="q" placeholder="例如：外卖订单多久内可以申请退款" autocomplete="off">
+      </div>
+      <div class="field"><label>top_k</label>
+        <select id="topk"><option>3</option><option selected>5</option><option>8</option></select>
+      </div>
+      <button id="search">检索</button>
+    </div>
+    <div id="hits" style="margin-top:16px"><div class="empty">输入问题后点检索，这里按相关性列出片段</div></div>
+  </div>
+
+  <div class="card" id="qualityCard">
+    <h2>清洗台账</h2>
+    <div id="quality"><div class="empty">—</div></div>
+  </div>
+
+  <div class="foot">
+    接口：<code>GET /api/health</code> · <code>GET /api/metrics/summary</code> ·
+    <code>GET /api/metrics/daily</code> · <code>POST /api/retrieve</code><br>
+    口径以 KB-001 为准；今天的日期固定为系统值，不随机器时间变化。
+  </div>
+</div>
+
+<script>
+(function(){
+  const $ = id => document.getElementById(id);
+  // 注意：不能用 toISOString()，它按 UTC 换算，东八区会退回一天
+  const ymd = d => d.getFullYear() + "-"
+    + String(d.getMonth() + 1).padStart(2, "0") + "-"
+    + String(d.getDate()).padStart(2, "0");
+  const money = v => v == null ? "—" : "¥" + Number(v).toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2});
+  const num = v => v == null ? "—" : Number(v).toLocaleString("zh-CN");
+
+  async function getJSON(url, opts){
+    const res = await fetch(url, opts);
+    if(!res.ok) throw new Error(url + " → HTTP " + res.status);
+    return res.json();
+  }
+
+  // ---------- 顶栏 ----------
+  async function loadHealth(){
+    try{
+      const h = await getJSON("/api/health");
+      $("dot").className = "dot ok";
+      $("health").textContent = "服务正常 · " + (h.llm_mode === "live" ? "模型模式" : "本地模板模式");
+      $("today").textContent = h.today;
+      $("kbDocs").textContent = h.kb_docs;
+      $("kbChunks").textContent = h.kb_chunks;
+      $("salesRows").textContent = num(h.valid_sales_rows);
+      renderQuality(h.cleaning_report, h);
+    }catch(e){
+      $("dot").className = "dot bad";
+      $("health").textContent = "服务不可用：" + e.message;
+    }
+  }
+
+  function renderQuality(report, h){
+    if(!report || !report.removed){ $("quality").innerHTML = '<div class="empty">无台账数据</div>'; return; }
+    const r = report.removed;
+    const items = [
+      ["原始行数", num(report.raw_rows)],
+      ["保留明细行", num(report.kept_rows)],
+      ["其中销售 / 退款", num(report.kept_sales_rows) + " / " + num(report.kept_refund_rows)],
+      ["日期无法解析", num(r["1_unparseable_date"])],
+      ["金额为空", num(r["2_empty_amount"])],
+      ["qty ≤ 0", num(r["3_qty_le_zero"])],
+      ["门店外键不存在", num(r["4_store_not_in_stores"])],
+      ["商品外键不存在", num(r["5_product_not_in_products"])],
+      ["完全重复行", num(r["6_duplicate_row"])]
+    ];
+    $("quality").innerHTML = '<div class="kv">' + items.map(
+      ([k,v]) => `<div><span>${k}</span><b>${v}</b></div>`
+    ).join("")
+      + `<div class="wide"><span>数据覆盖区间</span><b>${h.data_period?.start || "—"} ~ ${h.data_period?.end || "—"}</b></div>`
+      + "</div>";
+  }
+
+  // ---------- 元数据 ----------
+  async function loadMeta(){
+    const m = await getJSON("/api/meta");
+    $("store").innerHTML = '<option value="">全部</option>' + m.stores.map(
+      s => `<option value="${s.store_id}">${s.store_id} · ${s.store_name}</option>`
+    ).join("");
+    $("product").innerHTML = '<option value="">全部</option>' + m.products.map(
+      p => `<option value="${p.product_id}">${p.product_id} · ${p.product_name}</option>`
+    ).join("");
+
+    // 默认区间取数据末尾 30 天，不写死日期
+    const end = new Date(m.data_period.end + "T00:00:00");
+    const start = new Date(end); start.setDate(start.getDate() - 29);
+    $("start").value = ymd(start);
+    $("end").value = ymd(end);
+  }
+
+  function params(){
+    const p = new URLSearchParams({start:$("start").value, end:$("end").value});
+    if($("store").value)   p.set("store_id", $("store").value);
+    if($("product").value) p.set("product_id", $("product").value);
+    return p;
+  }
+
+  // ---------- 指标 ----------
+  async function loadMetrics(){
+    $("metricsErr").textContent = "";
+    $("go").disabled = true;
+    try{
+      const [s, d] = await Promise.all([
+        getJSON("/api/metrics/summary?" + params()),
+        getJSON("/api/metrics/daily?" + params())
+      ]);
+      const cells = [
+        ["净营业额", money(s.net_revenue), true],
+        ["退款金额", money(s.refund_amount), false],
+        ["有效订单数", num(s.orders), false],
+        ["客单价",     s.aov == null ? "—" : money(s.aov), false],
+        ["销量",       num(s.qty), false]
+      ];
+      $("metrics").innerHTML = cells.map(([k,v,lead]) =>
+        `<div class="metric${lead ? " lead" : ""}"><div class="k">${k}</div><div class="v">${v}</div></div>`
+      ).join("");
+      renderChart(d.days || []);
+    }catch(e){
+      $("metricsErr").innerHTML = '<div class="err">查询失败：' + e.message + "</div>";
+    }finally{
+      $("go").disabled = false;
+    }
+  }
+
+  function renderChart(days){
+    const box = $("chart");
+    if(!days.length){ box.innerHTML = '<div class="empty">区间内没有数据</div>'; return; }
+    const max = Math.max(...days.map(x => x.net_revenue), 1);
+    // 柱子太多时抽稀，保证可读
+    const step = days.length > 62 ? Math.ceil(days.length / 62) : 1;
+    const shown = days.filter((_, i) => i % step === 0);
+
+    box.innerHTML = shown.map(x => {
+      const h = Math.max(2, Math.round(x.net_revenue / max * 100));
+      const tip = `${x.date}　¥${Number(x.net_revenue).toLocaleString("zh-CN",{minimumFractionDigits:2})}　${x.orders} 单`;
+      return `<div class="bar-col${x.net_revenue ? "" : " zero"}" style="height:100%">
+                <div class="tip">${tip}</div>
+                <div class="bar" style="height:${h}%"></div>
+              </div>`;
+    }).join("");
+
+    $("axisStart").textContent = days[0].date;
+    $("axisEnd").textContent = days[days.length - 1].date;
+  }
+
+  // ---------- 检索 ----------
+  async function search(){
+    const q = $("q").value.trim();
+    if(!q) return;
+    $("search").disabled = true;
+    $("hits").innerHTML = '<div class="empty">检索中…</div>';
+    try{
+      const res = await getJSON("/api/retrieve", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({query: q, top_k: Number($("topk").value)})
+      });
+      const list = res.results || [];
+      if(!list.length){ $("hits").innerHTML = '<div class="empty">没有命中</div>'; return; }
+      $("hits").innerHTML = list.map(r => `
+        <div class="hit">
+          <div class="hit-top">
+            <span class="badge">${r.doc_id}</span>
+            <span style="color:var(--faint);font-size:12px">${r.chunk_id}</span>
+            <span class="score">score ${Number(r.score).toFixed(2)}</span>
+          </div>
+          <div class="hit-text" title="点击展开/收起">${escapeHtml(r.text)}</div>
+        </div>`).join("");
+      $("hits").querySelectorAll(".hit-text").forEach(el => {
+        el.addEventListener("click", () => el.classList.toggle("open"));
+      });
+    }catch(e){
+      $("hits").innerHTML = '<div class="err">检索失败：' + e.message + "</div>";
+    }finally{
+      $("search").disabled = false;
+    }
+  }
+
+  function escapeHtml(s){
+    return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  // ---------- 事件 ----------
+  $("go").addEventListener("click", loadMetrics);
+  $("last30").addEventListener("click", () => {
+    const end = new Date($("end").value || Date.now());
+    const start = new Date(end); start.setDate(start.getDate() - 29);
+    $("start").value = ymd(start);
+    loadMetrics();
+  });
+  $("search").addEventListener("click", search);
+  $("q").addEventListener("keydown", e => { if(e.key === "Enter") search(); });
+  ["start","end","store","product"].forEach(id => $(id).addEventListener("change", loadMetrics));
+
+  // ---------- 启动 ----------
+  (async function init(){
+    await loadHealth();
+    try{
+      await loadMeta();
+      await loadMetrics();
+    }catch(e){
+      $("metricsErr").innerHTML = '<div class="err">初始化失败：' + e.message + "</div>";
+    }
+    // 支持 #q=xxx 直接带问题进来，方便分享和截图
+    const m = location.hash.match(/[#&]q=([^&]*)/);
+    if(m){
+      $("q").value = decodeURIComponent(m[1]);
+      search();
+    }
+  })();
+})();
+</script>
+</body>
+</html>

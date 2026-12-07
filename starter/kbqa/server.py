@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import json
 from datetime import date
+from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import FastAPI, Query
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from .service import Service
 
 app = FastAPI(title="经营看板 + 问答服务", version="0.9.3")
 _service: Optional[Service] = None
+
+#: 调试面板。契约里的四个接口不需要前端，这个页面只是给人和自己看数用的。
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 
 def service() -> Service:
@@ -62,6 +66,30 @@ def _bad_date(*values: str) -> Optional[JSONResponse]:
 @app.get("/api/health")
 def health() -> dict:
     return service().health()
+
+
+@app.get("/api/meta")
+def meta() -> dict:
+    """给调试面板用：门店、商品、今天、数据覆盖区间。
+
+    门店和商品都从数据库读，前端不写死编号。
+    """
+    current = service()
+    return {
+        "today": current.settings.today.isoformat(),
+        "data_period": current.data_period,
+        "stores": current.tools.stores(),
+        "products": current.tools.products(),
+    }
+
+
+@app.get("/", include_in_schema=False)
+def index():
+    """调试面板。契约之外的附加页面，不影响四个被评测的接口。"""
+    page = WEB_DIR / "index.html"
+    if not page.exists():
+        return JSONResponse(status_code=404, content={"error": "缺少 web/index.html"})
+    return FileResponse(page, media_type="text/html; charset=utf-8")
 
 
 @app.get("/api/metrics/summary")
