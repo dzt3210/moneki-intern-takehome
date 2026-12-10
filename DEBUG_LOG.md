@@ -231,7 +231,49 @@ FROM sales_clean WHERE <区间与筛选条件>
 
 ---
 
-## 10. AI 用法
+## 10. 第二轮反馈与进阶修复（42 题：基础 34/34，进阶 0/8 → 全部构造用例覆盖）
+
+第一轮复测在新数据集上 29/29、第二轮基础题 34/34，说明第一轮的 7 处修复经受住了换数/换库考验；但进阶 8 题暴露出 3 类第一轮未覆盖的契约与口径边界（本轮不提供隐藏数据包，全部按反馈描述自己构造测试夹具先红后绿）。
+
+### 10.1 问题八：金额为 `0` 的明细行被误算为销售行
+
+| 项 | 内容 |
+|---|---|
+| **现象** | 反馈指出隐藏数据里出现 `0.00`、`¥0.00`、`0` 三种零金额明细，被算进了 `valid_sales_rows`、汇总的 `orders`/`qty`，以及按天指标（只有零金额明细的日期 `orders > 0` 且 `aov` 返回 `0` 而不是 `null`） |
+| **复现构造** | 在 `test_regressions.py` 新增 `test_zero_amount_rows_excluded_from_health_and_metrics`（含正常单 `O1=30.00`、零金额行 `O2=0.00`/`O3=¥0.00`/`O4=0`，其中 `06-02` 和 `06-03` 只有零金额行）与防御性用例 `test_tools_ignores_zero_amount_rows_even_if_present_in_db` |
+| **假设** | ① `parse_amount` 没认出 `¥0.00`；② `parse_amount` 正常返回 `(0, "ok")`，但清洗与 SQL 把 `cents == 0` 当成了 `is_refund = 0` 的销售行 |
+| **验证** | ② 成立。运行新增测试：修复前 `assert service.health()["valid_sales_rows"] == 1` 失败（实际 `4`）；`tools.valid_sales_rows()` 返回 `5 != 4`。原因在于 `cleaning.py` 用 `1 if cents < 0 else 0` 给 `is_refund` 赋值，导致 `cents == 0` 落入 `is_refund = 0`，违反 KB-001 §4（销售行 `amount > 0`、退款行 `amount < 0`）与契约 §1（`valid_sales_rows` 只含销售行 + 退款行） |
+| **根因** | `starter/kbqa/cleaning.py:143-151`（未剔除 `cents == 0`）及 `starter/kbqa/tools.py:72-194,255,274`（SQL 用 `is_refund = 0` 隐式代表销售行，未限制 `amount_cents > 0` / `amount_cents != 0`） |
+| **修复** | commit `917031b`：`cleaning.py` 增加 `7_zero_amount` 剔除；`tools.py` 所有销售/有效行查询显式约束 `amount_cents > 0` 与 `amount_cents != 0`（双层防御）；`web/index.html` 台账面板补上「金额为 0」展示 |
+| **回归测试** | `test_zero_amount_rows_excluded_from_health_and_metrics`、`test_tools_ignores_zero_amount_rows_even_if_present_in_db`（修前红，修后全绿） |
+
+### 10.2 问题九：`doc_id` 错取了文件头而非文件名前缀
+
+| 项 | 内容 |
+|---|---|
+| **现象** | 知识库文件名为 `KB-074_...`，YAML 头里写着 `doc_id: KB-047`，检索返回了 `KB-047` 而不是 `KB-074` |
+| **复现构造** | 新增 `test_doc_id_comes_from_filename_not_front_matter`：构造 `KB-074_错写编号的通知.md`（文件头 `doc_id: KB-047`）与 `说明_无编号.md`（文件名无 KB 编号、但文件头伪装 `doc_id: KB-999`） |
+| **假设** | `load_document()` 优先读取了 YAML front-matter 的 `meta.get("doc_id")`，只在缺失时才回退到文件名正则 |
+| **验证** | 成立。修复前 `load_knowledge_base` 返回 `['KB-047', 'KB-999'] != ['KB-074']`——不仅覆盖了真编号，还让没有 `KB-` 前缀的文件借 YAML 头混进索引（若同时存在真正的 `KB-047`，还会触发重复 `doc_id` 丢弃 `KB-074`） |
+| **根因** | `starter/kbqa/loader.py:240`：`doc_id = str(meta.get("doc_id") or (match.group(1) if match else "")).strip()`，优先级与契约 §0（`doc_id` 指文件名开头的编号）相反 |
+| **修复** | commit `6799cef`：`loader.py` 改为严格从文件名前缀提取 `doc_id`，文件名无编号直接跳过；若文件头 `doc_id` 与文件名不一致则写入 `warnings`（可在 `/api/health` 观测）；同步升级 `index.py` `INDEX_VERSION` 至 `bm25-4` 使旧缓存失效 |
+| **回归测试** | `test_doc_id_comes_from_filename_not_front_matter`（修前 `assert ['KB-047', 'KB-999'] == ['KB-074']` 红，修后绿） |
+
+### 10.3 问题十：`/api/retrieve` 问过去时点时未按“当时有效”过滤版本链
+
+| 项 | 内容 |
+|---|---|
+| **现象** | 检索“2026年5月的时候外卖订单的退款期限是多久”未返回 `KB-012`；“2026年6月的时候充500送多少”未返回 `KB-010`；退款政策再出一版把 `KB-013` 改已废止后，问“今年7月的时候…”未返回 `KB-013`。同时在构建端到端测试时顺带发现 `tests/conftest.py:50` 把 `Retriever.search` 整类永久覆盖成假实现，导致同进程的后续测试无法触及真实检索逻辑 |
+| **复现构造** | 在 `conftest.py` 改用实例级打桩并恢复真实类方法后，新增 `test_retrieve_selects_version_effective_at_asked_time`（三版退款政策 `KB-012 -> KB-013 -> KB-075` 与两版储值政策 `KB-010 -> KB-011`）和 `test_version_chain_when_old_docs_point_to_latest`（旧版全部把 `superseded_by` 指向最新 `KB-075` 的三版链） |
+| **假设** | ① `Service.retrieve` / `Retriever.search` 没解析问句中的时间，`as_of` 恒取 `2026-09-01`；② 多版链若全部指向最新版 `KB-075`，原单跳 `superseded_by` 算出的 `_effective_to` 会跳跨中间版本；③ `window` 传入后会触发 `WINDOW_BOOST = 1.8`，让问“2026年6月”时当月周报压过长期有效的老政策 |
+| **验证** | ①②③ 全成立。修复前两条用例分别报 `assert 'KB-012' in ['KB-075', 'KB-011']` 与 `assert 'KB-013' in ['KB-075']`。在真实知识库上实测 `"2026年6月的时候充500送多少"`：若顺带传入 `window`，当月周报/活动 `KB-050/051/023` 因 1.8 倍加权把 `KB-010` 挤到第 4 名（`6.62` vs `26.54`）；去掉不必要的 `window` 后 `KB-010` 升至第 2 名，且公开题 R01–R15 仍全部 15/15 |
+| **根因** | `starter/kbqa/retriever.py:92-125,240-243`（只支持单跳 `superseded_by`，且 `/api/retrieve` 路径未调用 `parse_time` 解析 `as_of` 与 `year`，也未区分“泛问以前”与“指定历史时点”）；`starter/kbqa/timeparse.py:287-293`（只写了年份如 `2025年` 时 `_as_of` 回退到了 `today`） |
+| **修复** | commit `0c997ba`、`6e48eba`：在 `Retriever.__init__` 用连通分量把版本链按 `effective_from` 排序推导每版真正的 `_effective_to`；在 `Retriever.search` 当 `as_of is None` 时调用 `parse_time` 提取 `as_of`/`year`，且当给出明确过去时点时设 `historical=False` 按时点精确筛选，不施加 `WINDOW_BOOST`；在 `timeparse._as_of` 补齐“仅指定过去年份”时点 |
+| **回归测试** | `test_retrieve_selects_version_effective_at_asked_time`、`test_version_chain_when_old_docs_point_to_latest`（修前均红，修后均绿） |
+
+---
+
+## 11. AI 用法
 
 **用了什么**：Claude / WorkBuddy 类 AI 编程助手，主要用于读代码、跑命令、
 批量核对数字。所有结论都回到 KB-001 原文和实测数字上复核，没有直接采信。
@@ -261,7 +303,7 @@ FROM sales_clean WHERE <区间与筛选条件>
 
 ---
 
-## 11. 提交记录
+## 12. 提交记录
 
 ```
 971e72c  chore: 前同事交接的初始版本（原样提交，未做任何改动）
@@ -276,18 +318,25 @@ ef32284  fix(health): kb_docs 数索引文档，不是目录文件数
 e489308  chore: 索引缓存不再进仓库；Makefile 兼容 Windows；加 VS Code 配置
 a5edf9d  docs: 补 README 跑起来的步骤与 DEBUG_LOG
 e5618ef  feat(web): 加一个单页面调试面板
+10a90c6  docs: 同步改写作者后的提交哈希
+00cf9a2  docs: 提交记录表补上前端与文档两个 commit
+84d8716  test: 补第二轮 5 条回归测试并隔离 conftest 检索桩     (5 failed / 28 passed)
+917031b  fix(cleaning,metrics): 剔除 0 金额明细行，并在指标 SQL 中显式要求 amount_cents != 0
+6799cef  fix(loader): doc_id 严格取自文件名前缀，文件头不一致时记入告警
+0c997ba  fix(retriever,timeparse): /api/retrieve 按问句时点过滤版本链，支持多版并存时的历史口径检索
+6e48eba  fix(retriever): /api/retrieve 不对时间点问句施加 WINDOW_BOOST，避免当月周报压过历史制度
 ```
 
-最终 `make test`：**28 passed**（原有 17 条冒烟 + 新增 11 条回归）。
+最终 `make test`：**33 passed**（原有 17 条冒烟 + 第一轮 11 条回归 + 第二轮 5 条回归）。
 最终公开题库：**22.00 / 22.00（100%）**。
 
 > 前端面板（`feat(web)`）是契约之外的附加调试页，不影响四个被评测接口；
 > 加完之后重跑公开题库，仍是 22/22。
 
-## 12. 没做的事
+## 13. 没做的事
 
 - 没有动 `eval/`、`data/`、`knowledge_base/` 里的任何文件。
 - 没有为了过题写死任何数字、doc_id 或查询串：所有断言都基于
-  「按 KB-001 口径算出来的值」，换一份数据重建即可复算。
+  「按 KB-001 口径与契约算出来的值」，换一份数据重建即可复算。
 - 检索只做到 BM25 + 二元组 + 别名/元数据过滤，没有上向量检索。
-  公开题库已满分，但同义词召回仍是弱点（见 `LEARNING.md` 的后续计划）。
+  同义词召回和二元组词表膨胀仍是后续重点（见 `LEARNING.md`）。
