@@ -283,8 +283,6 @@ class Retriever:
             as_of = spec.as_of or self.today
             if year is None:
                 year = spec.year
-            if window is None:
-                window = spec.window
             dated = spec.as_of is not None and spec.as_of < self.today
         else:
             dated = as_of < self.today
