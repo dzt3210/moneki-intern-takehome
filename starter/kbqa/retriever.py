@@ -10,6 +10,7 @@ from typing import Optional
 from .entities import wants_historical
 from .index import BM25Index, load_index
 from .sanitize import sanitize
+from .timeparse import parse_time
 from .tokenizer import content_tokens, tokenize
 
 ALIAS_WEIGHT = 0.6
@@ -93,13 +94,50 @@ class Retriever:
         self.index = index
         self.today = today
         self._effective_to: dict[str, Optional[str]] = {}
+        self._replaced_by: dict[str, str] = {}
         self._in_chain: set[str] = set()
+
+        neighbors: dict[str, set[str]] = {}
         for doc_id, meta in index.docs_meta.items():
             successor = meta.get("superseded_by")
-            if successor and successor in index.docs_meta:
-                self._effective_to[doc_id] = index.docs_meta[successor].get("effective_from")
-                self._in_chain.add(doc_id)
-                self._in_chain.add(successor)
+            if successor and successor in index.docs_meta and successor != doc_id:
+                neighbors.setdefault(doc_id, set()).add(successor)
+                neighbors.setdefault(successor, set()).add(doc_id)
+
+        visited: set[str] = set()
+        for start_id in neighbors:
+            if start_id in visited:
+                continue
+            component: list[str] = []
+            stack = [start_id]
+            visited.add(start_id)
+            while stack:
+                cur = stack.pop()
+                component.append(cur)
+                for nxt in neighbors.get(cur, ()):
+                    if nxt not in visited:
+                        visited.add(nxt)
+                        stack.append(nxt)
+            self._in_chain.update(component)
+            dated_members = sorted(
+                (index.docs_meta[d].get("effective_from") or "", d)
+                for d in component
+                if index.docs_meta[d].get("effective_from")
+            )
+            for idx, (eff, doc_id) in enumerate(dated_members):
+                for next_eff, next_id in dated_members[idx + 1 :]:
+                    if next_eff > eff:
+                        self._effective_to[doc_id] = next_eff
+                        self._replaced_by[doc_id] = next_id
+                        break
+            for doc_id in component:
+                if doc_id not in self._effective_to:
+                    successor = index.docs_meta[doc_id].get("superseded_by")
+                    if successor and successor in index.docs_meta:
+                        succ_eff = index.docs_meta[successor].get("effective_from")
+                        if succ_eff:
+                            self._effective_to[doc_id] = succ_eff
+                            self._replaced_by[doc_id] = successor
 
     # -- 元数据过滤 -------------------------------------------------------------
 
@@ -118,7 +156,10 @@ class Retriever:
             return None
         ends = self._effective_to.get(doc_id)
         if ends and as_of.isoformat() >= ends:
-            return "该版本自 %s 起已被 %s 取代" % (ends, meta.get("superseded_by"))
+            return "该版本自 %s 起已被 %s 取代" % (
+                ends,
+                self._replaced_by.get(doc_id) or meta.get("superseded_by"),
+            )
         starts = meta.get("effective_from")
         if starts and starts > as_of.isoformat() and doc_id in self._in_chain:
             return "该版本自 %s 起才生效，晚于问题所指的 %s" % (starts, as_of.isoformat())
@@ -237,10 +278,20 @@ class Retriever:
         numeric: bool = False,
         historical: Optional[bool] = None,
     ) -> SearchResult:
-        as_of = as_of or self.today
+        if as_of is None:
+            spec = parse_time(query, self.today)
+            as_of = spec.as_of or self.today
+            if year is None:
+                year = spec.year
+            if window is None:
+                window = spec.window
+            dated = spec.as_of is not None and spec.as_of < self.today
+        else:
+            dated = as_of < self.today
         if historical is None:
-            # `/api/retrieve` 没有规划器，问句里的“旧口径/以前”只能在这里认。
-            historical = wants_historical(query)
+            # `/api/retrieve` 没有规划器：若问句带了具体过去时点，按该时点精确选当时版本；
+            # 只有泛泛问“以前/旧口径”且未给时点时，才整体放开已废止过滤。
+            historical = wants_historical(query) and not dated
         allowed: set[int] = set()
         filtered: list[dict] = []
         excluded: set[str] = set()

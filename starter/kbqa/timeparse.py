@@ -287,6 +287,8 @@ def loose_days(text: str) -> list[int]:
 def _as_of(spec: TimeSpec, today: date) -> date:
     """“当时有效”的判定时点：问的是过去，就用那段时间的最后一天。"""
     if not spec.windows:
+        if spec.year and spec.year < today.year:
+            return date(spec.year, 12, 31)
         return today
     latest = max(window[1] for window in spec.windows)
     asked = date.fromisoformat(latest)
