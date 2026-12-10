@@ -26,6 +26,7 @@ REMOVAL_REASONS = (
     "4_store_not_in_stores",
     "5_product_not_in_products",
     "6_duplicate_row",
+    "7_zero_amount",
 )
 
 
@@ -144,6 +145,10 @@ def clean_rows(
             report.removed["6_duplicate_row"] += 1
             continue
         seen.add(key)
+        # KB-001 §4：销售行 amount > 0、退款行 amount < 0；0 金额行两者都不属于。
+        if cents == 0:
+            report.removed["7_zero_amount"] += 1
+            continue
         kept.append(key + (1 if cents < 0 else 0,))
     report.kept_rows = len(kept)
     report.kept_refund_rows = sum(1 for row in kept if row[-1])

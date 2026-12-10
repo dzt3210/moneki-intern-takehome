@@ -230,7 +230,8 @@
       ["qty ≤ 0", num(r["3_qty_le_zero"])],
       ["门店外键不存在", num(r["4_store_not_in_stores"])],
       ["商品外键不存在", num(r["5_product_not_in_products"])],
-      ["完全重复行", num(r["6_duplicate_row"])]
+      ["完全重复行", num(r["6_duplicate_row"])],
+      ["金额为 0", num(r["7_zero_amount"] ?? 0)]
     ];
     $("quality").innerHTML = '<div class="kv">' + items.map(
       ([k,v]) => `<div><span>${k}</span><b>${v}</b></div>`
