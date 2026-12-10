@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -47,5 +48,8 @@ def client(tmp_path_factory):
             coverage=1.0,
         )
 
-    retriever_module.Retriever.search = fake_search
+    # 只替换冒烟测试用的 server.service() 实例，不污染 Retriever 类本身，
+    # 避免后面的回归测试无法测到真实的检索逻辑。
+    svc = server.service()
+    svc.retriever.search = types.MethodType(fake_search, svc.retriever)
     return TestClient(server.app)
